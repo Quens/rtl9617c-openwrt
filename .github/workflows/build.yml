@@ -134,6 +134,19 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Add the Argon theme
+        env:
+          ARGON_REPO: https://github.com/jerrykuku/luci-theme-argon.git
+        run: |
+          set -eu
+          # Argon is not in OpenWrt's luci feed, so clone it into package/
+          # where the build system picks it up without any feed machinery.
+          git clone --depth 1 "$ARGON_REPO" package/luci-theme-argon
+          ARGON_COMMIT=$(git -C package/luci-theme-argon rev-parse --short HEAD)
+          git -C package/luci-theme-argon --no-pager log -1 \
+              --format='argon %h  %ci  %s'
+          echo "ARGON_COMMIT=$ARGON_COMMIT" >> "$GITHUB_ENV"
+
       - name: Prepare .config
         run: |
           cp ci/build.config .config
@@ -147,11 +160,19 @@ jobs:
           if [ -n "${EXTRA_CONFIG}" ]; then
             printf '%s\n' "${EXTRA_CONFIG}" >> .config
           fi
+          # Argon was cloned into package/ above, so its symbol now resolves.
+          echo 'CONFIG_PACKAGE_luci-theme-argon=y' >> .config
           make defconfig
           echo '--- selected target/profile config ---'
           grep -E '^CONFIG_TARGET_(rtl9617c|MULTI_PROFILE|ALL_PROFILES|PER_DEVICE_ROOTFS|DEVICE_rtl9617c)' .config || true
           echo '--- selected feed packages ---'
-          grep -E '^CONFIG_PACKAGE_(luci|luci-app-rtl9617c|luci-app-fttr)' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci|luci-app-rtl9617c|luci-app-fttr|luci-theme-argon)' .config || true
+          echo '--- language / theme ---'
+          grep -E '^CONFIG_(LUCI_LANG_zh_Hans|PACKAGE_luci-i18n-base-zh-cn|PACKAGE_luci-theme-argon)' .config || true
+          # Fail early if an expected package was silently dropped by defconfig.
+          for sym in CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-i18n-base-zh-cn CONFIG_PACKAGE_luci-theme-argon; do
+            grep -q "^${sym}=y" .config || { echo "::error::missing ${sym} in .config"; exit 1; }
+          done
 
       - name: Build firmware
         run: |
@@ -178,6 +199,8 @@ jobs:
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Event: \`${GITHUB_EVENT_NAME}\`"
             echo "- Profile: \`${PROFILE}\`"
+            echo "- Argon theme: \`${ARGON_COMMIT:-none}\`"
+            echo "- Defaults: zh_cn / Asia/Shanghai (CST-8), WiFi on (OpenWrt / OpenWrt-5G)"
             echo
             echo '| Image | Size |'
             echo '| --- | --- |'
