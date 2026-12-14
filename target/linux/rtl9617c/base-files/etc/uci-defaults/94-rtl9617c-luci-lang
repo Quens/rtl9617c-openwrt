@@ -1,0 +1,27 @@
+#!/bin/sh
+# Default the web interface to Chinese and select the Argon theme.
+#
+# LuCI's own defaults are lang="auto" (follow the browser's Accept-Language)
+# and mediaurlbase="/luci-static/bootstrap". The zh_CN catalogues
+# (luci-i18n-base-zh-cn et al.) and luci-theme-argon are baked into the image
+# by the CI build. Each value is only set while still at its shipped default,
+# so a choice made in System > Language & Style survives a sysupgrade that
+# keeps configuration - this script runs again from the new image.
+
+changed=0
+
+[ "$(uci -q get luci.main.lang)" = "auto" ] && {
+	uci set luci.main.lang='zh_cn'
+	changed=1
+}
+
+case "$(uci -q get luci.main.mediaurlbase)" in
+	""|/luci-static/bootstrap)
+		uci set luci.main.mediaurlbase='/luci-static/argon'
+		changed=1
+		;;
+esac
+
+[ "$changed" -eq 1 ] && uci commit luci
+
+exit 0
