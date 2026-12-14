@@ -17,7 +17,19 @@ tianyi,tyfza1-4ge|\
 tianyi,tyfza1-2p5g-asic|\
 tianyi,tyfza1-4ge-asic|\
 tianyi,tyfca1-2p5g)
+	# A regulatory country is required for the 5 GHz band: without it the
+	# ucode wifi config generator discards the per-band defaults (see
+	# mac80211.uc: "if (!country && band_name != '2g') defaults = null"),
+	# which would leave the radios disabled with an "OpenWrt" SSID.
 	ucidef_set_country "CN"
+
+	# Ship both bands enabled with a known SSID/key. The board.json defaults
+	# written here are picked up by mac80211.uc, which sets disabled=0 and
+	# uses these values when /etc/config/wireless is first generated.
+	# NOTE: this key is public in the repository - change it before relying
+	# on it for anything but initial access.
+	ucidef_set_wireless "2g" "OpenWrt" "psk2+ccmp" "12345678"
+	ucidef_set_wireless "5g" "OpenWrt-5G" "psk2+ccmp" "12345678"
 	;;
 esac
 
