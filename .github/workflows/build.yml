@@ -90,6 +90,28 @@ jobs:
             gcc-multilib g++-multilib genisoimage qemu-utils
           sudo apt-get clean
 
+      - name: Restore Rust toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo/registry
+          key: rtl9617c-rust-${{ runner.os }}
+
+      - name: Install Rust target for RTL9617C OMCI
+        run: |
+          if [ -x "$HOME/.cargo/bin/rustup" ]; then
+            RUSTUP="$HOME/.cargo/bin/rustup"
+          else
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1
+            RUSTUP="$HOME/.cargo/bin/rustup"
+          fi
+          "$RUSTUP" toolchain install 1.99.1 --profile minimal
+          "$RUSTUP" default 1.99.1
+          "$RUSTUP" target add aarch64-unknown-linux-musl
+          "$HOME/.cargo/bin/cargo" --version
+          "$HOME/.cargo/bin/rustc" --version --verbose
+
       - name: Restore ccache
         uses: actions/cache@v4
         with:
