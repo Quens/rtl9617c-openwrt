@@ -178,7 +178,13 @@ jobs:
         run: |
           JOBS=$(nproc)
           [ "$JOBS" -gt 8 ] && JOBS=8
-          make -j"$JOBS"
+          # OpenWrt's parallel build hides the underlying error in logs/<pkg>/*.txt.
+          # On failure, rerun serially with V=s so the real cause is visible in
+          # this step's console output (incremental, so it is quick).
+          if ! make -j"$JOBS"; then
+            echo "::warning::parallel build failed - rerunning with -j1 V=s to expose the real error"
+            make -j1 V=s
+          fi
 
       - name: Verify images
         run: |
