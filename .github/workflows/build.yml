@@ -107,6 +107,11 @@ jobs:
           restore-keys: |
             rtl9617c-dl-
 
+      - name: Update feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
       - name: Prepare .config
         run: |
           cp ci/build.config .config
@@ -123,11 +128,8 @@ jobs:
           make defconfig
           echo '--- selected target/profile config ---'
           grep -E '^CONFIG_TARGET_(rtl9617c|MULTI_PROFILE|ALL_PROFILES|PER_DEVICE_ROOTFS|DEVICE_rtl9617c)' .config || true
-
-      - name: Update feeds
-        run: |
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
+          echo '--- selected feed packages ---'
+          grep -E '^CONFIG_PACKAGE_(luci|luci-app-rtl9617c|luci-app-fttr)' .config || true
 
       - name: Build firmware
         run: |
