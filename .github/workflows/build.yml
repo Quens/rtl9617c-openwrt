@@ -1,0 +1,196 @@
+name: CI - Build RTL9617C firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Device profile (all = every supported board)
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - youhua_pt1500_h10_2p5g
+          - youhua_pt1500_h01_2p5g
+          - youhua_pt1570_h10_cu_2p5g
+          - youhua_pt1570_h10_ct_2p5g
+          - youhua_pt1570_r10_4ge
+          - tianyi_tyfza1_2p5g
+          - tianyi_tyfza1_2p5g_asic
+          - tianyi_tyfza1_4ge
+          - tianyi_tyfza1_4ge_asic
+          - tianyi_tyfca1_2p5g
+      release:
+        description: Publish the images as a GitHub Release
+        type: boolean
+        default: false
+      extra_config:
+        description: Extra OpenWrt CONFIG_* lines, one per line
+        type: string
+        required: false
+        default: ""
+  push:
+    branches:
+      - refactor
+    paths:
+      - '.github/workflows/build.yml'
+      - 'ci/**'
+      - 'feeds.conf.default'
+      - 'Makefile'
+      - 'rules.mk'
+      - 'config/**'
+      - 'include/**'
+      - 'package/**'
+      - 'scripts/**'
+      - 'target/**'
+      - 'toolchain/**'
+      - 'tools/**'
+  pull_request:
+    branches:
+      - refactor
+
+concurrency:
+  group: rtl9617c-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ inputs.profile || 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      PROFILE: ${{ inputs.profile || 'all' }}
+      EXTRA_CONFIG: ${{ inputs.extra_config || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/powershell \
+                      /usr/share/swift /usr/lib/jvm /usr/local/lib/node_modules
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h .
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex gawk git libncurses-dev libssl-dev \
+            python3 python3-setuptools python3-pip python3-venv \
+            python3-pyelftools python3-cryptography \
+            rsync unzip zlib1g-dev wget curl file ca-certificates \
+            libelf-dev libdw-dev libzstd-dev liblzma-dev \
+            subversion swig gettext texinfo patch xz-utils pv \
+            ccache cmake ninja-build clang lld llvm \
+            gcc-multilib g++-multilib genisoimage qemu-utils
+          sudo apt-get clean
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: rtl9617c-ccache-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            rtl9617c-ccache-${{ github.ref_name }}-
+            rtl9617c-ccache-
+
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: rtl9617c-dl-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            rtl9617c-dl-
+
+      - name: Prepare .config
+        run: |
+          cp ci/build.config .config
+          if [ "$PROFILE" != "all" ]; then
+            SYMBOL=$(printf '%s' "$PROFILE" | tr 'a-z-' 'A-Z_')
+            {
+              echo "CONFIG_TARGET_ALL_PROFILES=n"
+              echo "CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${SYMBOL}=y"
+            } >> .config
+          fi
+          if [ -n "${EXTRA_CONFIG}" ]; then
+            printf '%s\n' "${EXTRA_CONFIG}" >> .config
+          fi
+          make defconfig
+          echo '--- selected target/profile config ---'
+          grep -E '^CONFIG_TARGET_(rtl9617c|MULTI_PROFILE|ALL_PROFILES|PER_DEVICE_ROOTFS|DEVICE_rtl9617c)' .config || true
+
+      - name: Update feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Build firmware
+        run: |
+          JOBS=$(nproc)
+          [ "$JOBS" -gt 8 ] && JOBS=8
+          make -j"$JOBS"
+
+      - name: Verify images
+        run: |
+          IMG_DIR=bin/targets/rtl9617c/generic
+          test -d "$IMG_DIR"
+          count=$(find "$IMG_DIR" -maxdepth 1 -name '*.itb' | wc -l)
+          echo "Built $count FIT image(s)"
+          [ "$count" -ge 1 ]
+          ls -lh "$IMG_DIR"/*.itb
+
+      - name: Build summary
+        run: |
+          IMG_DIR=bin/targets/rtl9617c/generic
+          {
+            echo '## RTL9617C firmware'
+            echo
+            echo "- Ref: \`${GITHUB_REF_NAME}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Event: \`${GITHUB_EVENT_NAME}\`"
+            echo "- Profile: \`${PROFILE}\`"
+            echo
+            echo '| Image | Size |'
+            echo '| --- | --- |'
+            for f in "$IMG_DIR"/*.itb; do
+              echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl9617c-firmware-${{ github.run_id }}
+          path: |
+            bin/targets/rtl9617c/generic/*.itb
+            bin/targets/rtl9617c/generic/profiles.json
+            bin/targets/rtl9617c/generic/*.manifest
+            bin/targets/rtl9617c/generic/*.buildinfo
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release
+        if: ${{ inputs.release == true }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: firmware-${{ github.run_number }}
+          name: RTL9617C firmware #${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            bin/targets/rtl9617c/generic/*.itb
+            bin/targets/rtl9617c/generic/profiles.json
+            bin/targets/rtl9617c/generic/*.manifest
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl9617c-build-logs-${{ github.run_id }}
+          path: logs/**
+          if-no-files-found: ignore
+          retention-days: 7
